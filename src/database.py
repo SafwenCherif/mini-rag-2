@@ -19,6 +19,7 @@ CREATE TABLE bookings (
     hotel_id    INTEGER NOT NULL REFERENCES hotels(hotel_id),
     guest_name  TEXT NOT NULL,
     nights      INTEGER NOT NULL,
+    rooms       INTEGER NOT NULL,
     total_price INTEGER NOT NULL,
     booked_on   TEXT NOT NULL
 );
@@ -40,21 +41,26 @@ HOTELS = [
 ]
 
 BOOKINGS = [
-    (1, 1, "Sami Trabelsi", 2, 360, "2026-12-01"),
-    (2, 4, "Ines Gharbi", 5, 1300, "2026-12-03"),
-    (3, 7, "Karim Mansour", 3, 840, "2026-12-05"),
+    (1, 1, "Sami Trabelsi", 2, 1, 360, "2026-12-01"),
+    (2, 4, "Ines Gharbi", 5, 1, 1300, "2026-12-03"),
+    (3, 7, "Karim Mansour", 3, 1, 840, "2026-12-05"),
 ]
 
 
 def init_db() -> None:
     """Crée et remplit la base au premier lancement."""
     if DB_PATH.exists():
-        return
+        conn = sqlite3.connect(DB_PATH)
+        columns = [r[1] for r in conn.execute("PRAGMA table_info(bookings)")]
+        conn.close()
+        if "rooms" in columns:
+            return
+        DB_PATH.unlink()          # ancien schéma : on recrée la base
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(DB_PATH)
     conn.executescript(SCHEMA)
     conn.executemany("INSERT INTO hotels VALUES (?,?,?,?,?,?)", HOTELS)
-    conn.executemany("INSERT INTO bookings VALUES (?,?,?,?,?,?)", BOOKINGS)
+    conn.executemany("INSERT INTO bookings VALUES (?,?,?,?,?,?,?)", BOOKINGS)
     conn.commit()
     conn.close()
 
@@ -99,17 +105,19 @@ def run_select(sql: str) -> dict:
 
 # --- Écriture : en deux temps (préparer, puis confirmer par l'humain) ------------
 
-def prepare_booking(hotel_name: str, guest_name: str, nights) -> dict:
+def prepare_booking(hotel_name: str, guest_name: str, nights, rooms=1) -> dict:
     """Vérifie la demande sans rien écrire."""
     try:
-        nights = int(nights)
+        nights, rooms = int(nights), int(rooms)
     except (TypeError, ValueError):
-        return {"status": "error", "error": "Le nombre de nuits doit être un entier."}
+        return {"status": "error", "error": "Le nombre de nuits et de chambres doit être un entier."}
+    if not 1 <= rooms <= 5:
+        return {"status": "error", "error": "Le nombre de chambres doit être entre 1 et 5."}
     if not 1 <= nights <= 30:
         return {"status": "error", "error": "Le nombre de nuits doit être entre 1 et 30."}
     guest_name = (guest_name or "").strip()
-    if len(guest_name) < 3:
-        return {"status": "error", "error": "Le nom du client est obligatoire."}
+    if not re.fullmatch(r"[A-Za-zÀ-ÿ'. -]{3,60}", guest_name) or "missing" in guest_name.lower():
+        return {"status": "error", "error": "Le nom du client est manquant : demande-le à l'utilisateur."}
 
     init_db()
     conn = sqlite3.connect(f"{DB_PATH.as_uri()}?mode=ro", uri=True)
@@ -121,11 +129,11 @@ def prepare_booking(hotel_name: str, guest_name: str, nights) -> dict:
     if len(rows) != 1:
         return {"status": "error", "error": "Hôtel introuvable ou ambigu.",
                 "hint": "Utilisez query_hotels pour trouver le nom exact."}
-    hotel_id, name, city, price, rooms = rows[0]
-    if rooms < 1:
-        return {"status": "error", "error": f"{name} n'a plus de chambre disponible."}
+    hotel_id, name, city, price, available = rows[0]
+    if available < rooms:
+        return {"status": "error", "error": f"{name} n'a que {available} chambre(s) disponible(s)."}
     return {"status": "ok", "hotel_id": hotel_id, "hotel": name, "city": city, "guest": guest_name,
-            "nights": nights, "price_per_night": price, "total": price * nights}
+            "nights": nights, "rooms": rooms, "price_per_night": price, "total": price * nights * rooms}
 
 
 def commit_booking(prepared: dict) -> bool:
@@ -133,13 +141,14 @@ def commit_booking(prepared: dict) -> bool:
     init_db()
     conn = sqlite3.connect(DB_PATH)
     try:
-        updated = conn.execute("UPDATE hotels SET rooms_available = rooms_available - 1 "
-                               "WHERE hotel_id = ? AND rooms_available > 0", (prepared["hotel_id"],)).rowcount
+        updated = conn.execute("UPDATE hotels SET rooms_available = rooms_available - ? "
+                               "WHERE hotel_id = ? AND rooms_available >= ?",
+                               (prepared["rooms"], prepared["hotel_id"], prepared["rooms"])).rowcount
         if updated != 1:
             return False
-        conn.execute("INSERT INTO bookings (hotel_id, guest_name, nights, total_price, booked_on) "
-                     "VALUES (?,?,?,?,?)", (prepared["hotel_id"], prepared["guest"], prepared["nights"],
-                                            prepared["total"], date.today().isoformat()))
+        conn.execute("INSERT INTO bookings (hotel_id, guest_name, nights, rooms, total_price, booked_on) "
+                     "VALUES (?,?,?,?,?,?)", (prepared["hotel_id"], prepared["guest"], prepared["nights"],
+                                              prepared["rooms"], prepared["total"], date.today().isoformat()))
         conn.commit()
         return True
     finally:

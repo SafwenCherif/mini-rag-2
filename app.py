@@ -92,12 +92,12 @@ pending = st.session_state.pending
 if pending:
     with st.chat_message("assistant"):
         st.info(f"**Réservation à confirmer**\n\n{pending['hotel']} ({pending['city']}) — client : {pending['guest']} — "
-                f"{pending['nights']} nuit(s) × {pending['price_per_night']} TND = **{pending['total']} TND**.\n\n"
+                f"{pending['rooms']} chambre(s) × {pending['nights']} nuit(s) × {pending['price_per_night']} TND = **{pending['total']} TND**.\n\n"
                 "Cette action modifie la base de données.")
         ok, no = st.columns(2)
         if ok.button("Confirmer", type="primary"):
             done = commit_booking(pending)
-            text = ("Réservation enregistrée : " + f"{pending['hotel']}, {pending['guest']}, {pending['nights']} nuit(s)."
+            text = ("Réservation enregistrée : " + f"{pending['hotel']}, {pending['guest']}, {pending['rooms']} chambre(s), {pending['nights']} nuit(s)."
                     if done else "La réservation n'a pas pu être enregistrée (plus de chambre disponible).")
             st.session_state.messages.append({"role": "assistant", "content": text})
             st.session_state.pending = None

@@ -22,11 +22,23 @@ Un assistant d'agence de voyage qui répond à partir d'un **guide touristique**
 | 1 Loading | `src/loader.py` | `load_documents()` |
 | 2 Parsing & preprocessing | `src/loader.py` | `clean_text()`, `load_clean_pages()` |
 | 3 Chunking & metadata | `src/chunking.py` | `make_chunks()` (500 caractères, chevauchement 80) |
-| 4 Embeddings | `src/embeddings.py` | `embed()` (fastembed, `paraphrase-multilingual-MiniLM-L12-v2`, 384 dim.) |
-| 5 Indexing & storage | `src/vectorstore.py` | `build_index()` (ChromaDB, HNSW cosinus) |
-| 6 Retrieval | `src/retrieval.py` | `retrieve()` (Top-4) |
-| 7 Context augmentation | `src/agent.py` | `SYSTEM_PROMPT`, résultat de l'outil `search_guide` |
-| 8 Generation | `src/agent.py` | `run_agent()` (Groq `openai/gpt-oss-20b`) |
+| 4 Embeddings | `src/embeddings.py` | `embed()` |
+| 5 Indexing & storage | `src/vectorstore.py` | `build_index()` |
+| 6 Retrieval | `src/retrieval.py` | `retrieve()` (Top-6, distance cosinus) |
+| 7 Context augmentation | `src/generation.py` | `build_prompt()` |
+| 8 Answer generation | `src/generation.py` | `generate()`, `answer_question()` |
+
+`python build_index.py` construit l'index et `python show_pipeline.py` affiche les résultats intermédiaires (documents, texte avant/après nettoyage, chunks et métadonnées, dimension et nombre de vecteurs).
+
+## Choix techniques
+| Besoin | Choix | Pourquoi |
+|---|---|---|
+| Parsing | PyMuPDF | rapide, texte propre et numéro de page |
+| Chunking | LangChain `RecursiveCharacterTextSplitter` (500 / 80) | coupe sur paragraphes puis phrases ; 500 caractères tiennent dans la fenêtre du modèle d'embedding |
+| Embeddings | fastembed, `paraphrase-multilingual-MiniLM-L12-v2` (384 dim.) | multilingue (guide en anglais, questions en français), léger, sans clé, tourne sur Streamlit Cloud |
+| Vector store | ChromaDB persistant, distance cosinus | simple, stocke les métadonnées (ville, page) |
+| LLM | Groq `openai/gpt-oss-120b` | rapide, gratuit, gère les appels d'outils |
+| Interface | Streamlit | chat, mode diagnostic, déploiement gratuit |
 
 ## Couche agentique
 - `src/agent.py` : boucle d'agent écrite à la main. Le LLM choisit parmi 3 outils : `search_guide` (RAG), `query_hotels` (SQL), `prepare_booking`. Budget de 6 appels LLM par question. Filtre d'entrée simple (message vide, trop long, tentative de changer les consignes).
@@ -54,6 +66,7 @@ Aucune clé n'est dans le dépôt. En déploiement (Streamlit Community Cloud), 
 - Hors sujet : « Qui a gagné la coupe du monde 2022 ? »
 
 ## Limites
+- L'API Groq gratuite limite le nombre de requêtes par jour et par minute : en cas de dépassement, l'application l'indique et il faut réessayer plus tard.
 - Le guide est en anglais ; les questions en français fonctionnent grâce à l'embedding multilingue, mais la recherche est un peu moins précise.
 - La base ne contient pas la position des hôtels : l'agent ne peut pas dire qu'un hôtel est proche d'un lieu.
 - Sur Streamlit Cloud, le fichier SQLite est réinitialisé à chaque redémarrage et partagé entre les visiteurs (bouton *Réinitialiser la base*).

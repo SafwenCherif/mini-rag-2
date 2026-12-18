@@ -23,11 +23,11 @@ CHUNK_OVERLAP = 80
 EMBED_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 
 # Retrieval
-TOP_K = 4
+TOP_K = 6
 MAX_DISTANCE = 0.65   # au-delà (distance cosinus), un passage est jugé hors sujet
 
 # LLM (Groq)
-LLM_MODEL = "openai/gpt-oss-20b"
+LLM_MODEL = "openai/gpt-oss-120b"
 MAX_STEPS = 6         # appels LLM maximum par question
 
 

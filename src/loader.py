@@ -20,7 +20,8 @@ def load_documents() -> list[dict]:
 def clean_text(text: str) -> str:
     """Étape 2 - Preprocessing : nettoyage du texte extrait."""
     text = re.sub(r"(\w)-\n(\w)", r"\1\2", text)      # mots coupés en fin de ligne
-    text = re.sub(r"https?://\S+", "", text)           # les URL ne servent pas à la recherche
+    text = re.sub(r"\(\s*https?://[^)]*\)", "", text)   # URL entre parenthèses (même coupée sur 2 lignes)
+    text = re.sub(r"https?://\S+", "", text)           # autres URL : inutiles pour la recherche
     text = re.sub(r"(?<!\n)\n(?!\n)", " ", text)       # retour simple -> espace
     text = re.sub(r"[ \t]+", " ", text)
     text = re.sub(r"\n{3,}", "\n\n", text)

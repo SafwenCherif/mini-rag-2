@@ -3,6 +3,8 @@
 Mini-projet *Prompt Engineering & Agentic IA* (5ème année GI DS).
 Un assistant d'agence de voyage qui répond à partir d'un **guide touristique** (RAG sur 4 documents) et d'une **base de données d'hôtels** (lecture et réservation), dans une interface Streamlit.
 
+**Application déployée : https://tunisie-voyage-agent.streamlit.app**
+
 ## Ce que fait l'application
 - **Questions sur le guide** (visites, plages, transports, restaurants) : réponse avec sources `[Ville p.N]`.
 - **Questions sur les hôtels** (prix, étoiles, disponibilités) : l'agent écrit une requête SQL en lecture seule.

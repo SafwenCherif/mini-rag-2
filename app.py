@@ -1,29 +1,31 @@
-import re
 import sqlite3
+import uuid
 
 import pandas as pd
 import streamlit as st
 
 from src.agent import run_agent
 from src.config import DB_PATH
-from src.database import commit_booking, init_db, reset_db
+from src.database import build_db
 from src.vectorstore import ensure_index
 
 st.set_page_config(page_title="Assistant voyage Tunisie", page_icon="🌴", layout="wide")
 
 EXAMPLES = [
     "Quelles plages visiter à Djerba ?",
-    "Quels hôtels 4 étoiles ou plus à Sousse, et à quel prix ?",
-    "Que visiter à Tunis et où dormir pour moins de 120 TND ?",
-    "Réserve Hotel Medina Palace pour Amine Ben Ali, 2 nuits",
+    "Quel est le prix moyen d'un hôtel par ville ?",
+    "Quel temps fait-il à Hammamet cette semaine ?",
+    "Que visiter à Sousse et quel hôtel 3 étoiles y réserver ?",
     "Qui a gagné la coupe du monde 2022 ?",
 ]
+TOOL_LABELS = {"search_documents": "Documents", "query_database": "Base SQL", "search_web": "Web"}
 
 
 @st.cache_resource(show_spinner="Préparation de l'index du guide...")
 def prepare():
     ensure_index()
-    init_db()
+    if not DB_PATH.exists():
+        build_db()
 
 
 def read_table(name: str) -> pd.DataFrame:
@@ -35,41 +37,46 @@ def read_table(name: str) -> pd.DataFrame:
 
 
 prepare()
-st.session_state.setdefault("messages", [])   # {"role", "content", "steps"}
-st.session_state.setdefault("pending", None)
+st.session_state.setdefault("messages", [])   # affichage
+st.session_state.setdefault("thread_id", str(uuid.uuid4()))   # mémoire de l'agent
 
 # ---------------------------------------------------------------- barre latérale
 with st.sidebar:
     st.header("Paramètres")
-    diagnostic = st.checkbox("Mode diagnostic (outils et chunks récupérés)", value=True)
-    if st.button("Réinitialiser la base"):
-        reset_db()
-        st.session_state.pending = None
-        st.rerun()
-    if st.button("Effacer la conversation"):
+    trace = st.checkbox("Afficher la trace de l'agent", value=True)
+    if st.button("Nouvelle conversation"):
         st.session_state.messages = []
-        st.session_state.pending = None
+        st.session_state.thread_id = str(uuid.uuid4())
         st.rerun()
 
 st.title("🌴 Assistant voyage Tunisie")
-st.caption("Guide touristique (RAG sur 4 documents) + base d'hôtels (lecture et réservation).")
+st.caption("Agentic RAG : guide touristique (documents), base de l'agence (SQL, lecture seule) et recherche Web.")
 
-with st.expander("Voir la base de données (hotels et bookings)"):
-    left, right = st.columns([3, 2])
-    left.caption("hotels")
-    left.dataframe(read_table("hotels"), hide_index=True, use_container_width=True)
-    right.caption("bookings")
-    right.dataframe(read_table("bookings"), hide_index=True, use_container_width=True)
+with st.expander("Voir la base de données (cities, hotels, bookings)"):
+    for name in ("cities", "hotels", "bookings"):
+        st.caption(name)
+        st.dataframe(read_table(name), hide_index=True)
 
 
-def show_steps(steps: list[dict]):
-    for s in steps:
-        res = s["result"]
-        st.markdown(f"**Outil `{s['tool']}`** — arguments : `{s['args']}` — statut : `{res['status']}`")
-        if s["tool"] == "search_guide":
-            for i, c in enumerate(res.get("retrieved", []), 1):
-                st.markdown(f"[{i}] {c['city']} p.{c['page']} — distance {c['distance']}")
-                st.text(c["text"])
+def show_trace(steps: list[dict]):
+    for n, step in enumerate(steps, 1):
+        if step["type"] != "tool":
+            label = "Reflection" if step["type"] == "reflection" else "Garde-fou"
+            st.markdown(f"**{n}. {label}** : {step['detail']}")
+            continue
+        res = step["result"]
+        st.markdown(f"**{n}. Action : {TOOL_LABELS.get(step['tool'], step['tool'])}** — statut : `{res['status']}`")
+        st.code(step["args"].get("sql") or step["args"].get("query", ""),
+                language="sql" if "sql" in step["args"] else None, wrap_lines=True)
+        st.caption("Observation")
+        if res.get("passages"):
+            for p in res["passages"]:
+                st.markdown(f"{p['source']} — distance {p['distance']}")
+                st.text(p["text"])
+        elif res.get("results"):
+            for r in res["results"]:
+                st.markdown(f"[{r['title']}]({r['url']})")
+                st.text(r["snippet"])
         elif res.get("rows"):
             st.dataframe(pd.DataFrame(res["rows"], columns=res["columns"]), hide_index=True)
         elif res.get("error"):
@@ -79,53 +86,34 @@ def show_steps(steps: list[dict]):
 def show_message(m: dict):
     with st.chat_message(m["role"]):
         st.markdown(m["content"])
-        if m.get("steps") and diagnostic:
-            with st.expander("Détail de l'agent"):
-                show_steps(m["steps"])
+        if m["role"] != "assistant":
+            return
+        if m["sources"]:
+            st.markdown("**Sources consultées :** " + " · ".join(m["sources"]))
+        x = m["metrics"]
+        st.caption(f"{x['seconds']} s · {x['calls']} appels LLM · {x['tokens_in']} + {x['tokens_out']} tokens")
+        if trace and m["steps"]:
+            with st.expander("Trace de l'agent"):
+                show_trace(m["steps"])
 
 
 for m in st.session_state.messages:
     show_message(m)
-
-# ---------------------------------------------------------------- confirmation d'une réservation
-pending = st.session_state.pending
-if pending:
-    with st.chat_message("assistant"):
-        st.info(f"**Réservation à confirmer**\n\n{pending['hotel']} ({pending['city']}) — client : {pending['guest']} — "
-                f"{pending['rooms']} chambre(s) × {pending['nights']} nuit(s) × {pending['price_per_night']} TND = **{pending['total']} TND**.\n\n"
-                "Cette action modifie la base de données.")
-        ok, no = st.columns(2)
-        if ok.button("Confirmer", type="primary"):
-            done = commit_booking(pending)
-            text = ("Réservation enregistrée : " + f"{pending['hotel']}, {pending['guest']}, {pending['rooms']} chambre(s), {pending['nights']} nuit(s)."
-                    if done else "La réservation n'a pas pu être enregistrée (plus de chambre disponible).")
-            st.session_state.messages.append({"role": "assistant", "content": text})
-            st.session_state.pending = None
-            st.rerun()
-        if no.button("Annuler"):
-            st.session_state.messages.append({"role": "assistant", "content": "Réservation annulée. Rien n'a été modifié."})
-            st.session_state.pending = None
-            st.rerun()
 
 # ---------------------------------------------------------------- saisie
 if not st.session_state.messages:
     st.write("Exemples :")
     cols = st.columns(len(EXAMPLES))
     for col, ex in zip(cols, EXAMPLES):
-        if col.button(ex, use_container_width=True):
+        if col.button(ex):
             st.session_state.example = ex
             st.rerun()
 
 question = st.chat_input("Posez votre question...") or st.session_state.pop("example", None)
-if question and not st.session_state.pending:
-    history = [{"role": m["role"], "content": m["content"]} for m in st.session_state.messages[-6:]]
+if question:
     st.session_state.messages.append({"role": "user", "content": question})
     with st.spinner("L'agent réfléchit..."):
-        result = run_agent(question, history)
-    if result["pending"]:
-        st.session_state.pending = result["pending"]
-        result["answer"] = "J'ai préparé la réservation ci-dessous, merci de la confirmer."
-    st.session_state.messages.append({"role": "assistant", "content": result["answer"], "steps": result["steps"]})
+        result = run_agent(question, st.session_state.thread_id)
+    st.session_state.messages.append({"role": "assistant", "content": result["answer"], "steps": result["steps"],
+                                      "sources": result["sources"], "metrics": result["metrics"]})
     st.rerun()
-elif question:
-    st.warning("Confirmez ou annulez d'abord la réservation en cours.")

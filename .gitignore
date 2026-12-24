@@ -2,6 +2,8 @@
 __pycache__/
 *.pyc
 chroma_db/
-db/
 .env
 .streamlit/secrets.toml
+db/*.db-journal
+evaluation/*
+scripts/
